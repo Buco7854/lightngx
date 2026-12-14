@@ -26,7 +26,11 @@ ARG NGINX_IMAGE=nginx:mainline-trixie
 #############################################################
 # Stage 1: frontend
 #############################################################
-FROM node:22-trixie-slim AS web
+FROM node:22.24.0-trixie-slim AS web
+RUN apt-get update \
+    && apt-get upgrade -y --with-new-pkgs \
+    && rm -rf /var/lib/apt/lists/*
+RUN npm install --global npm@11.21.3
 WORKDIR /src/web/app
 COPY web/app/package.json web/app/package-lock.json ./
 RUN npm ci
@@ -36,7 +40,10 @@ RUN npm run build
 #############################################################
 # Stage 2: backend (frontend embedded)
 #############################################################
-FROM golang:1.27.4-trixie AS build
+FROM golang:1.27.5-trixie AS build
+RUN apt-get update \
+    && apt-get upgrade -y --with-new-pkgs \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -61,6 +68,7 @@ ARG CS_NGINX_BOUNCER_VERSION=
 
 RUN set -eux; \
     apt-get update; \
+    apt-get upgrade -y --with-new-pkgs; \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg luarocks; \
     \
     curl -fsSL https://packagecloud.io/crowdsec/crowdsec/gpgkey -o /tmp/cs.key; \
@@ -103,11 +111,33 @@ RUN set -eux; \
             || { echo "FATAL: $f missing from CrowdSec bouncer .deb" >&2; exit 1; }; \
     done
 
+# Apply Debian updates once so the module builder and runtime use the same
+# patched NGINX and shared libraries.
+FROM ${NGINX_IMAGE} AS nginx-base
+
+RUN set -eux; \
+    grep -qiE '^ID(_LIKE)?=.*debian' /etc/os-release; \
+    apt-get update; \
+    apt-get upgrade -y --with-new-pkgs; \
+    rm -rf /var/lib/apt/lists/*
+
+# The December 2026 NGINX security fixes require mainline 1.31.11+
+# or stable 1.30.9+.
+RUN set -eux; \
+    NGX_VER="$(nginx -v 2>&1 | sed -n 's|^nginx version: nginx/||p')"; \
+    if ! dpkg --compare-versions "$NGX_VER" ge 1.31.11 \
+        && ! { dpkg --compare-versions "$NGX_VER" ge 1.30.9 \
+               && dpkg --compare-versions "$NGX_VER" lt 1.31.0; }; then \
+        echo "FATAL: nginx $NGX_VER lacks security fixes (need 1.31.11+ or 1.30.9+)" >&2; \
+        exit 1; \
+    fi; \
+    nginx -v
+
 #############################################################
 # Stage 4 (builder): compile LuaJIT + NDK + lua + VTS       [full only]
 #                    against the EXACT nginx the base ships
 #############################################################
-FROM ${NGINX_IMAGE} AS builder
+FROM nginx-base AS builder
 
 # Unpinned by default: track each project's default branch (upstream
 # fixes nginx-compat there first; the lua set moves in lockstep). The
@@ -202,22 +232,7 @@ RUN set -eux; \
 #############################################################
 # Target: light — nginx + the lightngx binary, nothing else
 #############################################################
-FROM ${NGINX_IMAGE} AS light
-
-RUN set -eux; grep -qiE '^ID(_LIKE)?=.*debian' /etc/os-release
-
-# CVE-2026-123007 (HTTP/2 flow control) and CVE-2026-123633
-# (HTTP/2 use-after-free) require mainline 1.31.9+ or stable 1.30.7+.
-# Check the installed binary, including when NGINX_IMAGE is overridden.
-RUN set -eux; \
-    NGX_VER="$(nginx -v 2>&1 | sed -n 's|^nginx version: nginx/||p')"; \
-    if ! dpkg --compare-versions "$NGX_VER" ge 1.31.9 \
-        && ! { dpkg --compare-versions "$NGX_VER" ge 1.30.7 \
-               && dpkg --compare-versions "$NGX_VER" lt 1.31.0; }; then \
-        echo "FATAL: nginx $NGX_VER lacks the HTTP/2 security fixes (need 1.31.9+ or 1.30.7+)" >&2; \
-        exit 1; \
-    fi; \
-    nginx -v
+FROM nginx-base AS light
 
 # Runtime deps: ca-certificates (OIDC login to the UI's IdP over TLS) and
 # logrotate (the supervisor runs it on a timer — no cron in the image).

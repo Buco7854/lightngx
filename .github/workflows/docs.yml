@@ -30,14 +30,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '22.24.0'
           cache: npm
           cache-dependency-path: docs/package-lock.json
+      - run: npm install --global npm@11.21.3
       - run: npm ci
         working-directory: docs
-      # Upstream minimatch/deepmerge advisories remain in the docs toolchain;
-      # see docs/docs/development.md. New high/critical findings block builds.
-      - run: npm audit --audit-level=high
+      - run: npm audit
         working-directory: docs
       - run: npm run build
         working-directory: docs
