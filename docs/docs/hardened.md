@@ -134,6 +134,10 @@ memory and belongs in the http context, so it goes in `conf.d/`:
 
 <CodeBlock language="nginx" title="nginx/conf/conf.d/00-auth-gate.conf">{gateSetup}</CodeBlock>
 
+When upgrading an existing OIDC gate to Lightngx 0.6.7 or later, include the
+`lua_shared_dict refresh 1m;` directive in your existing http-context config
+if it is missing. This enables coordinated token refresh and logout revocation.
+
 ### 4. Save the gate snippet
 
 For an **OIDC gate** (with the TOTP fallback), save this as

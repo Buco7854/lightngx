@@ -98,6 +98,10 @@ RUN set -eux; \
     # -hmac, -rsa — all LuaJIT FFI over the base OpenSSL, nothing in
     # lib/lua/5.1). The build guard requires resty.openidc.
     luarocks install lua-resty-openidc --tree=/assets/luatree; \
+    # 1.9.5 fixes login return-URL validation and concurrent logout revocation.
+    OIDC_VER="$(luarocks show --tree=/assets/luatree --mversion lua-resty-openidc)"; \
+    dpkg --compare-versions "$OIDC_VER" ge 1.9.5-1 \
+        || { echo "FATAL: lua-resty-openidc $OIDC_VER lacks security fixes (need 1.9.5-1+)" >&2; exit 1; }; \
     # pure-lua => no lib/lua/5.1; pre-create so the final COPY is a no-op.
     mkdir -p /assets/luatree/lib/lua/5.1; \
     \
