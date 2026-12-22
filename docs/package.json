@@ -2,6 +2,7 @@
   "name": "lightngx-docs",
   "version": "0.0.0",
   "private": true,
+  "workspaces": ["domutils-compat"],
   "scripts": {
     "start": "docusaurus start",
     "build": "docusaurus build",
@@ -41,6 +42,10 @@
     "uuid": "^11.1.1",
     "websocket-driver": "^0.8.3",
     "css-what": "^8.1.0",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "cheerio": { "domutils": "4.1.2" },
+    "cheerio-select": { "domutils": "4.1.2" },
+    "css-select": { "domutils": "4.1.2" },
+    "htmlparser2": { "domutils": "4.1.2" }
   }
 }
