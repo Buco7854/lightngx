@@ -109,12 +109,35 @@ jobs:
           build-args: |
             VERSION=${{ github.ref_name }}-${{ github.sha }}
 
-      - name: Verify published NGINX versions
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta-crowdsec
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/lightngx
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}},suffix=-crowdsec
+            type=raw,value=crowdsec,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=dev-crowdsec,enable={{is_default_branch}}
+            type=sha,suffix=-crowdsec
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build-crowdsec
+        with:
+          context: .
+          target: crowdsec
+          pull: true
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta-crowdsec.outputs.tags }}
+          labels: ${{ steps.meta-crowdsec.outputs.labels }}
+
+      - name: Verify published images
         if: github.event_name != 'pull_request'
         env:
           LIGHT_DIGEST: ${{ steps.build-light.outputs.digest }}
           FULL_DIGEST: ${{ steps.build-full.outputs.digest }}
+          CROWDSEC_DIGEST: ${{ steps.build-crowdsec.outputs.digest }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lightngx"
           docker run --rm --entrypoint nginx "$image@$LIGHT_DIGEST" -v
           docker run --rm --entrypoint nginx "$image@$FULL_DIGEST" -v
+          docker run --rm --entrypoint cscli "$image@$CROWDSEC_DIGEST" version

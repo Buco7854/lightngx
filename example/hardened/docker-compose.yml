@@ -54,7 +54,7 @@ services:
     networks: [proxy]
 
   crowdsec:
-    image: crowdsecurity/crowdsec:latest
+    image: ghcr.io/buco7854/lightngx:crowdsec
     container_name: crowdsec
     restart: unless-stopped
     depends_on:

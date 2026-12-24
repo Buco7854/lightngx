@@ -23,6 +23,11 @@
 
 ARG NGINX_IMAGE=nginx:mainline-trixie
 
+# CrowdSec companion for the Compose examples. Refresh the Alpine packages
+# between upstream CrowdSec releases.
+FROM crowdsecurity/crowdsec:v1.8.3 AS crowdsec
+RUN apk upgrade --no-cache && cscli version
+
 #############################################################
 # Stage 1: frontend
 #############################################################
@@ -55,41 +60,31 @@ RUN CGO_ENABLED=0 go build -trimpath \
         -o /out/lightngx ./cmd/lightngx
 
 #############################################################
-# Stage 3 (assets): CrowdSec bouncer .deb + pure-lua deps   [full only]
+# Stage 3 (assets): CrowdSec bouncer + pure-lua deps        [full only]
 #############################################################
 FROM debian:trixie-slim AS assets
 
-ARG CROWDSEC_GPG_FINGERPRINT=6A89E3C2303A901A889971D3376ED5326E93CD0C
-# packagecloud only publishes this repo up to bookworm (no trixie suite),
-# but the .deb is pure lua/config/html (asserted below) so the suite is
-# irrelevant to what we extract — pin bookworm regardless of the base.
-ARG CROWDSEC_DEBIAN_RELEASE=bookworm
-ARG CS_NGINX_BOUNCER_VERSION=
+# Packagecloud still serves 1.2.2. The newer release streams AppSec request
+# bodies from disk instead of loading the entire upload into worker memory.
+ARG CS_NGINX_BOUNCER_VERSION=1.2.6
+ARG CS_NGINX_BOUNCER_SHA256=17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c15abcda7227ae
 
 RUN set -eux; \
     apt-get update; \
     apt-get upgrade -y --with-new-pkgs; \
-    apt-get install -y --no-install-recommends curl ca-certificates gnupg luarocks; \
+    apt-get install -y --no-install-recommends curl ca-certificates luarocks; \
     \
-    curl -fsSL https://packagecloud.io/crowdsec/crowdsec/gpgkey -o /tmp/cs.key; \
-    fpr="$(gpg --show-keys --with-fingerprint --with-colons /tmp/cs.key \
-            | awk -F: '/^fpr/ {print $10; exit}')"; \
-    [ "$fpr" = "${CROWDSEC_GPG_FINGERPRINT}" ] \
-        || { echo "FATAL: CrowdSec GPG fingerprint mismatch ($fpr)" >&2; exit 1; }; \
-    install -d /usr/share/keyrings; \
-    gpg --dearmor < /tmp/cs.key > /usr/share/keyrings/crowdsec.gpg; \
-    echo "deb [signed-by=/usr/share/keyrings/crowdsec.gpg] https://packagecloud.io/crowdsec/crowdsec/debian/ ${CROWDSEC_DEBIAN_RELEASE} main" \
-        > /etc/apt/sources.list.d/crowdsec.list; \
-    apt-get update; \
-    \
-    mkdir -p /assets/deb; cd /assets/deb; \
-    if [ -n "${CS_NGINX_BOUNCER_VERSION}" ]; then \
-        apt-get download "crowdsec-nginx-bouncer=${CS_NGINX_BOUNCER_VERSION}*"; \
-    else \
-        apt-get download crowdsec-nginx-bouncer; \
-    fi; \
-    mkdir -p /assets/bouncer; \
-    dpkg-deb -x "$(ls crowdsec-nginx-bouncer_*.deb)" /assets/bouncer; \
+    bouncer_tag="v${CS_NGINX_BOUNCER_VERSION}"; \
+    curl -fsSL "https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/${bouncer_tag}/crowdsec-nginx-bouncer.tgz" \
+        -o /tmp/bouncer.tgz; \
+    printf '%s  %s\n' "$CS_NGINX_BOUNCER_SHA256" /tmp/bouncer.tgz | sha256sum -c -; \
+    tar -xzf /tmp/bouncer.tgz -C /tmp; \
+    bouncer="/tmp/crowdsec-nginx-bouncer-${bouncer_tag}"; \
+    mkdir -p /assets/bouncer/lua /assets/bouncer/templates; \
+    cp -r "$bouncer/lua-mod/lib/crowdsec.lua" "$bouncer/lua-mod/lib/plugins" /assets/bouncer/lua/; \
+    cp "$bouncer/lua-mod/templates/ban.html" "$bouncer/lua-mod/templates/captcha.html" /assets/bouncer/templates/; \
+    cp "$bouncer/nginx/crowdsec_nginx.conf" /assets/bouncer/; \
+    cp "$bouncer/lua-mod/config_example.conf" /assets/bouncer/crowdsec-nginx-bouncer.conf; \
     \
     # lua-resty-http / -string: tiny pure-lua bouncer deps not in Debian.
     luarocks install lua-resty-http   --tree=/assets/luatree; \
@@ -103,17 +98,7 @@ RUN set -eux; \
     dpkg --compare-versions "$OIDC_VER" ge 1.9.5-1 \
         || { echo "FATAL: lua-resty-openidc $OIDC_VER lacks security fixes (need 1.9.5-1+)" >&2; exit 1; }; \
     # pure-lua => no lib/lua/5.1; pre-create so the final COPY is a no-op.
-    mkdir -p /assets/luatree/lib/lua/5.1; \
-    \
-    # Guard: the .deb must stay pure lua/config (no ELF), and ship the
-    # files we depend on.
-    if find /assets/bouncer -type f -exec sh -c 'head -c4 "$1"|grep -q ELF' _ {} \; -print | grep -q .; then \
-        echo "FATAL: CrowdSec bouncer .deb now ships native binaries" >&2; exit 1; \
-    fi; \
-    for f in crowdsec.lua ban.html captcha.html crowdsec_nginx.conf crowdsec-nginx-bouncer.conf; do \
-        find /assets/bouncer -name "$f" -print -quit | grep -q . \
-            || { echo "FATAL: $f missing from CrowdSec bouncer .deb" >&2; exit 1; }; \
-    done
+    mkdir -p /assets/luatree/lib/lua/5.1
 
 # Apply Debian updates once so the module builder and runtime use the same
 # patched NGINX and shared libraries.
@@ -349,13 +334,12 @@ RUN set -eux; \
     mkdir -p /usr/lib/crowdsec/lua /var/lib/crowdsec/lua/templates \
              /usr/share/crowdsec/lua-templates.dist \
              /etc/crowdsec/bouncers /usr/share/lightngx/conf; \
-    cp -r "$(dirname "$(find /tmp/bouncer -name crowdsec.lua -print -quit)")/." \
-          /usr/lib/crowdsec/lua/; \
-    tpl="$(dirname "$(find /tmp/bouncer -name ban.html -print -quit)")"; \
-    cp -r "$tpl/." /var/lib/crowdsec/lua/templates/; \
-    cp -r "$tpl/." /usr/share/crowdsec/lua-templates.dist/; \
-    cp "$(find /tmp/bouncer -name crowdsec_nginx.conf -print -quit)" \
-       /usr/share/lightngx/conf/crowdsec_nginx.conf; \
+    cp -r /tmp/bouncer/lua/. /usr/lib/crowdsec/lua/; \
+    cp /tmp/bouncer/templates/*.html /var/lib/crowdsec/lua/templates/; \
+    cp /tmp/bouncer/templates/*.html /usr/share/crowdsec/lua-templates.dist/; \
+    sed 's|/usr/local/lua/crowdsec/|/usr/lib/crowdsec/lua/|' /tmp/bouncer/crowdsec_nginx.conf \
+        > /usr/share/lightngx/conf/crowdsec_nginx.conf; \
+    grep -qF "lua_package_path '/usr/lib/crowdsec/lua/?.lua;;';" /usr/share/lightngx/conf/crowdsec_nginx.conf; \
     # The snippet ships lua_ssl_trusted_certificate but no
     # lua_ssl_verify_depth, so the lua-nginx default of 1 applies to all
     # lua cosocket TLS. Depth 1 permits one intermediate; modern Let's
@@ -366,8 +350,7 @@ RUN set -eux; \
     sed -i '/lua_ssl_trusted_certificate/a lua_ssl_verify_depth 5;' \
         /usr/share/lightngx/conf/crowdsec_nginx.conf; \
     grep -q lua_ssl_verify_depth /usr/share/lightngx/conf/crowdsec_nginx.conf; \
-    cp "$(find /tmp/bouncer -name crowdsec-nginx-bouncer.conf -print -quit)" \
-       /etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf; \
+    cp /tmp/bouncer/crowdsec-nginx-bouncer.conf /etc/crowdsec/bouncers/; \
     rm -rf /tmp/bouncer
 
 # Integration drop-ins (dist copies, seeded on demand) + load_module files,
@@ -376,7 +359,7 @@ COPY docker/conf/              /usr/share/lightngx/conf/
 COPY docker/modules-available/ /usr/share/nginx/modules-available/
 
 # Build guard: load all three modules, open a VTS zone, and run an
-# init_by_lua that requires the bouncer's deps (forcing resty.core) and
+# init_by_lua that requires the bouncer (forcing resty.core) and
 # resty.openidc. One `nginx -t` validates the exact nginx<->module match,
 # LuaJIT, the lua path, lua ssl, and the dep chain on the EXACT nginx this
 # image ships.
@@ -388,9 +371,9 @@ RUN set -eux; \
       echo "load_module $MODPATH/ngx_http_vhost_traffic_status_module.so;"; \
       echo "events{}"; \
       echo "http{ vhost_traffic_status_zone; lua_shared_dict d 1m;"; \
+      echo "      lua_package_path '/usr/lib/crowdsec/lua/?.lua;;';"; \
       echo "      lua_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"; \
-      echo "      init_by_lua_block { require 'resty.http'; require 'resty.string';"; \
-      echo "                          require 'cjson';     require 'resty.openidc' } }"; \
+      echo "      init_by_lua_block { require 'crowdsec'; require 'resty.string'; require 'resty.openidc' } }"; \
     } > /tmp/probe.conf; \
     nginx -t -c /tmp/probe.conf; \
     rm /tmp/probe.conf; \
