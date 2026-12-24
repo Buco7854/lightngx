@@ -23,10 +23,34 @@
 
 ARG NGINX_IMAGE=nginx:mainline-trixie
 
-# CrowdSec companion for the Compose examples. Refresh the Alpine packages
-# between upstream CrowdSec releases.
-FROM crowdsecurity/crowdsec:v1.8.3 AS crowdsec
-RUN apk upgrade --no-cache && cscli version
+# CrowdSec 1.8.3 ships binaries built with Go 1.27.4. Rebuild the binaries
+# with the patched toolchain and keep the upstream image's staged config.
+ARG CROWDSEC_IMAGE=crowdsecurity/crowdsec:v1.8.3
+FROM golang:1.27.5-alpine3.24 AS crowdsec-build
+ENV GOTOOLCHAIN=local
+RUN apk add --no-cache build-base binutils-gold pkgconf
+ADD --checksum=sha256:7a9a4824958586980926a300b4717202485c4b4115ac031822e29aa4ef207e48 \
+    https://github.com/google/re2/archive/refs/tags/2023-03-01.tar.gz /tmp/re2.tgz
+RUN tar -xzf /tmp/re2.tgz -C /tmp && make -C /tmp/re2-2023-03-01 -j"$(nproc)" install
+ADD --checksum=sha256:170f2d3e126c17a1eb357bd72443d8d8dd1f1969d0aabbf791b0f92b3d932187 \
+    https://github.com/crowdsecurity/crowdsec/archive/refs/tags/v1.8.3.tar.gz /tmp/crowdsec.tgz
+WORKDIR /src/crowdsec
+RUN set -eux; \
+    tar -xzf /tmp/crowdsec.tgz --strip-components=1; \
+    go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 \
+        go.opentelemetry.io/otel/sdk@v1.47.0 github.com/mattn/go-sqlite3@v1.14.55; \
+    make build DOCKER_BUILD=1 BUILD_STATIC=1 BUILD_VERSION=v1.8.3 BUILD_TAG=8a7a1774 \
+        CGO_CFLAGS=-D_LARGEFILE64_SOURCE; \
+    go install github.com/mikefarah/yq/v4@v4.55.1; \
+    mkdir -p /out/plugins; \
+    cp cmd/crowdsec/crowdsec cmd/crowdsec-cli/cscli /go/bin/yq /out/; \
+    for plugin in cmd/notification-*; do cp "$plugin/${plugin##*/}" /out/plugins/; done
+
+FROM ${CROWDSEC_IMAGE} AS crowdsec
+RUN apk upgrade --no-cache
+COPY --from=crowdsec-build /out/crowdsec /out/cscli /out/yq /usr/local/bin/
+COPY --from=crowdsec-build /out/plugins/ /usr/local/lib/crowdsec/plugins/
+RUN cscli version
 
 #############################################################
 # Stage 1: frontend
