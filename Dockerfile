@@ -38,7 +38,9 @@ WORKDIR /src/crowdsec
 RUN set -eux; \
     tar -xzf /tmp/crowdsec.tgz --strip-components=1; \
     go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 \
-        go.opentelemetry.io/otel/sdk@v1.47.0 github.com/mattn/go-sqlite3@v1.14.55; \
+        go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 \
+        github.com/mattn/go-sqlite3@v1.14.55; \
+    go mod tidy; \
     make build DOCKER_BUILD=1 BUILD_STATIC=1 BUILD_VERSION=v1.8.3 BUILD_TAG=8a7a1774 \
         CGO_CFLAGS=-D_LARGEFILE64_SOURCE; \
     go install github.com/mikefarah/yq/v4@v4.55.1; \
