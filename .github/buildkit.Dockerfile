@@ -8,7 +8,8 @@ ADD --checksum=sha256:7912de3a25c79658ce09e48fdc54da27b46d4c118b7d1290b90c0b2e6b
     https://codeload.github.com/moby/buildkit/tar.gz/refs/tags/v0.35.2 /tmp/buildkit.tgz
 WORKDIR /src/buildkit
 RUN tar -xzf /tmp/buildkit.tgz --strip-components=1 \
-    && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.61.0 \
+    && go get github.com/containerd/containerd/v2@v2.4.4 github.com/moby/go-archive@v0.3.0 \
+        golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.61.0 \
     && CGO_ENABLED=0 go build -trimpath -tags 'osusergo netgo static_build seccomp grpcnotrace' \
         -ldflags '-X github.com/moby/buildkit/version.Version=v0.35.2 -X github.com/moby/buildkit/version.Revision=44bd8481ac316b532d5514834d7796cfcd1f4ec6' \
         -o /out/ ./cmd/buildkitd ./cmd/buildctl
