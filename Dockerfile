@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-#
 # lightngx ships in two flavours from this one Dockerfile:
 #
 #   --target light  ->  nginx (official Debian image) + the single static Go
@@ -28,7 +26,8 @@ ARG NGINX_IMAGE=nginx:mainline-trixie
 ARG CROWDSEC_IMAGE=crowdsecurity/crowdsec:v1.8.3
 FROM golang:1.27.5-alpine3.24 AS crowdsec-build
 ENV GOTOOLCHAIN=local
-RUN apk add --no-cache build-base binutils-gold pkgconf
+RUN apk upgrade --no-cache \
+    && apk add --no-cache build-base binutils-gold pkgconf
 ADD --checksum=sha256:7a9a4824958586980926a300b4717202485c4b4115ac031822e29aa4ef207e48 \
     https://github.com/google/re2/archive/refs/tags/2023-03-01.tar.gz /tmp/re2.tgz
 RUN tar -xzf /tmp/re2.tgz -C /tmp && make -C /tmp/re2-2023-03-01 -j"$(nproc)" install
