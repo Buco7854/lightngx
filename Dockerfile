@@ -97,7 +97,7 @@ ARG CS_NGINX_BOUNCER_SHA256=17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c1
 RUN set -eux; \
     apt-get update; \
     apt-get upgrade -y --with-new-pkgs; \
-    apt-get install -y --no-install-recommends curl ca-certificates luarocks; \
+    apt-get install -y --no-install-recommends curl ca-certificates git luarocks; \
     \
     bouncer_tag="v${CS_NGINX_BOUNCER_VERSION}"; \
     curl -fsSL "https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/${bouncer_tag}/crowdsec-nginx-bouncer.tgz" \
@@ -122,20 +122,11 @@ RUN set -eux; \
     OIDC_VER="$(luarocks show --tree=/assets/luatree --mversion lua-resty-openidc)"; \
     dpkg --compare-versions "$OIDC_VER" ge 1.9.5-1 \
         || { echo "FATAL: lua-resty-openidc $OIDC_VER lacks security fixes (need 1.9.5-1+)" >&2; exit 1; }; \
+    # Share the HTTP and OpenSSL dependencies already installed for OIDC.
+    luarocks install lua-resty-lock --tree=/assets/luatree; \
+    luarocks install lua-resty-acme --tree=/assets/luatree; \
     # pure-lua => no lib/lua/5.1; pre-create so the final COPY is a no-op.
     mkdir -p /assets/luatree/lib/lua/5.1
-
-# Pin the ACME client and lock implementation without replacing the shared
-# OpenSSL, HTTP and string libraries already installed for OIDC and CrowdSec.
-ADD --checksum=sha256:fdebe5e6f9c1bb605ccc33e26707c0609dc57664bb830959b645d7386fa146c6 \
-    https://codeload.github.com/fffonion/lua-resty-acme/tar.gz/d3482b39231c9bc15a5cbc093ed920438f627a5d /tmp/acme.tgz
-ADD --checksum=sha256:b4ddcd47db347e9adf5c1e1491a6279a6ae2a3aff3155ef77ea0a65c998a69c1 \
-    https://codeload.github.com/openresty/lua-resty-lock/tar.gz/refs/tags/v0.09 /tmp/lock.tgz
-RUN set -eux; \
-    for lib in acme lock; do \
-        tar -xzf "/tmp/$lib.tgz" -C /assets/luatree/share/lua/5.1 \
-            --strip-components=2 --wildcards '*/lib/resty/*'; \
-    done
 
 # Apply Debian updates once so the module builder and runtime use the same
 # patched NGINX and shared libraries.
