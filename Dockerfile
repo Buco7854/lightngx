@@ -7,7 +7,7 @@
 #                       last stage, which is full.)
 #
 #   --target full   ->  light PLUS the CrowdSec lua bouncer, nginx-module-vts,
-#                       and lua-resty-openidc. CrowdSec turns on from
+#                       lua-resty-openidc and lua-resty-acme. CrowdSec turns on from
 #                       CROWDSEC_LAPI_KEY; the VTS module is loaded by default
 #                       (inert until you add a zone). On the light image the
 #                       CrowdSec env safely no-ops with a warning.
@@ -16,7 +16,7 @@
 # nginx's dynamic-module ABI check is EXACT and --with-compat does not relax
 # it — so NDK + lua-nginx-module + LuaJIT + VTS are built from source against
 # the EXACT nginx the base ships (detected from `nginx -v`), and a build-time
-# `nginx -t` loads all three modules and resolves every lua dep: upstream
+# nginx startup loads all three modules and resolves the Lua deps: upstream
 # breakage fails the BUILD, never ships silently. Pin one-offs with *_REF.
 
 ARG NGINX_IMAGE=nginx:mainline-trixie
@@ -124,6 +124,18 @@ RUN set -eux; \
         || { echo "FATAL: lua-resty-openidc $OIDC_VER lacks security fixes (need 1.9.5-1+)" >&2; exit 1; }; \
     # pure-lua => no lib/lua/5.1; pre-create so the final COPY is a no-op.
     mkdir -p /assets/luatree/lib/lua/5.1
+
+# Pin the ACME client and lock implementation without replacing the shared
+# OpenSSL, HTTP and string libraries already installed for OIDC and CrowdSec.
+ADD --checksum=sha256:fdebe5e6f9c1bb605ccc33e26707c0609dc57664bb830959b645d7386fa146c6 \
+    https://codeload.github.com/fffonion/lua-resty-acme/tar.gz/d3482b39231c9bc15a5cbc093ed920438f627a5d /tmp/acme.tgz
+ADD --checksum=sha256:b4ddcd47db347e9adf5c1e1491a6279a6ae2a3aff3155ef77ea0a65c998a69c1 \
+    https://codeload.github.com/openresty/lua-resty-lock/tar.gz/refs/tags/v0.09 /tmp/lock.tgz
+RUN set -eux; \
+    for lib in acme lock; do \
+        tar -xzf "/tmp/$lib.tgz" -C /assets/luatree/share/lua/5.1 \
+            --strip-components=2 --wildcards '*/lib/resty/*'; \
+    done
 
 # Apply Debian updates once so the module builder and runtime use the same
 # patched NGINX and shared libraries.
@@ -302,7 +314,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 ENTRYPOINT ["/usr/local/bin/lightngx-entrypoint"]
 
 #############################################################
-# Target: full — light + CrowdSec bouncer, VTS, lua-resty-openidc
+# Target: full — light + CrowdSec bouncer, VTS, lua-resty-openidc, lua-resty-acme
 #############################################################
 FROM light AS full
 
@@ -312,15 +324,13 @@ RUN set -eux; \
     MODPATH="$(nginx -V 2>&1 | grep -oE -- '--modules-path=[^ ]+' | sed 's/.*=//')"; \
     [ "${MODPATH:-/usr/lib/nginx/modules}" = "/usr/lib/nginx/modules" ]
 
-# Runtime dep: lua-cjson (the CrowdSec bouncer needs it).
+# LuaFileSystem lets the ACME file adapter enumerate certificates for renewal.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends lua-cjson; \
+    apt-get install -y --no-install-recommends lua-cjson lua-filesystem; \
     rm -rf /var/lib/apt/lists/*
 
-# Compiled modules + LuaJIT runtime. Debian's lua-cjson lands on the
-# multiarch dir, off LuaJIT's default cpath — symlink it so
-# `require "cjson"` resolves with no extra config.
+# Link Debian's Lua 5.1 modules from the multiarch directory into LuaJIT's cpath.
 COPY --from=builder /assets/modules /tmp/mods
 COPY --from=builder /assets/luajit  /tmp/luajit
 RUN set -eux; \
@@ -334,16 +344,18 @@ RUN set -eux; \
     mkdir -p /usr/local/share/luajit-2.1; \
     cp -a /tmp/luajit/share/. /usr/local/share/luajit-2.1/; \
     ldconfig; \
-    CJSON="$(find /usr/lib /usr/local/lib -name cjson.so -path '*lua/5.1/*' -print -quit)"; \
-    [ -n "$CJSON" ] || { echo "FATAL: lua-cjson cjson.so not found" >&2; exit 1; }; \
     install -d /usr/local/lib/lua/5.1; \
-    ln -sf "$CJSON" /usr/local/lib/lua/5.1/cjson.so; \
+    for lib in cjson lfs; do \
+        so="$(find /usr/lib -path "*/lua/5.1/$lib.so" -print -quit)"; \
+        test -n "$so"; \
+        ln -sf "$so" "/usr/local/lib/lua/5.1/$lib.so"; \
+    done; \
     rm -rf /tmp/mods /tmp/luajit
 
 # Vendored pure-lua deps onto LuaJIT's default search path (the CrowdSec
 # snippet's lua_package_path ends with `;;`): resty.core/-lrucache
 # (mandatory for the module), resty.http/-string (bouncer), and the
-# lua-resty-openidc dep tree.
+# OIDC and ACME dependencies.
 COPY --from=builder /assets/luaresty/              /usr/local/share/lua/5.1/
 COPY --from=assets  /assets/luatree/share/lua/5.1/ /usr/local/share/lua/5.1/
 COPY --from=assets  /assets/luatree/lib/lua/5.1/   /usr/local/lib/lua/5.1/
@@ -383,24 +395,29 @@ RUN set -eux; \
 COPY docker/conf/              /usr/share/lightngx/conf/
 COPY docker/modules-available/ /usr/share/nginx/modules-available/
 
-# Build guard: load all three modules, open a VTS zone, and run an
-# init_by_lua that requires the bouncer (forcing resty.core) and
-# resty.openidc. One `nginx -t` validates the exact nginx<->module match,
-# LuaJIT, the lua path, lua ssl, and the dep chain on the EXACT nginx this
-# image ships.
+# nginx -t checks the module ABI but skips init_by_lua. Start a listener-free
+# nginx as well so a missing runtime dependency fails the image build.
 RUN set -eux; \
     MODPATH=/usr/lib/nginx/modules; \
     { \
       echo "load_module $MODPATH/ndk_http_module.so;"; \
       echo "load_module $MODPATH/ngx_http_lua_module.so;"; \
       echo "load_module $MODPATH/ngx_http_vhost_traffic_status_module.so;"; \
-      echo "events{}"; \
+      echo "worker_processes 1; pid /tmp/probe.pid; events{}"; \
       echo "http{ vhost_traffic_status_zone; lua_shared_dict d 1m;"; \
       echo "      lua_package_path '/usr/lib/crowdsec/lua/?.lua;;';"; \
       echo "      lua_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"; \
-      echo "      init_by_lua_block { require 'crowdsec'; require 'resty.string'; require 'resty.openidc' } }"; \
+      echo "      init_by_lua_block {"; \
+      echo "          require 'crowdsec'; require 'resty.string'; require 'resty.openidc'"; \
+      echo "          require 'ngx.ssl'; require 'resty.lock'; require 'cjson.safe'"; \
+      echo "          require 'resty.acme.storage.file'; assert(require('lfs').dir)"; \
+      echo "          local acme = require 'resty.acme.autossl'"; \
+      echo "          assert(acme.get_certkey and acme.update_cert and acme.ssl_certificate)"; \
+      echo "      } }"; \
     } > /tmp/probe.conf; \
     nginx -t -c /tmp/probe.conf; \
+    nginx -c /tmp/probe.conf; \
+    nginx -s quit -c /tmp/probe.conf; \
     rm /tmp/probe.conf; \
     echo "modules load + lua deps resolve — OK"
 

@@ -7,7 +7,7 @@ of the UI. Here is what each has; pick the one that fits.
 | Setup | Image | What it has | Good for |
 | --- | --- | --- | --- |
 | [Light](./light.md) | `:latest` (`:light`) | nginx plus the Lightngx UI, and nothing else | Plain reverse-proxy management. The smallest image |
-| [Full](./full.md) | `:full` | Everything in light, plus an in-nginx CrowdSec WAF bouncer, traffic stats (VTS), and the lua runtime (`lua-resty-openidc`) for nginx-side auth gates | A WAF, traffic stats, or OIDC/TOTP gates in front of your upstreams |
+| [Full](./full.md) | `:full` | Everything in light, plus CrowdSec, traffic stats (VTS), and Lua libraries for auth gates and ACME | A WAF, traffic stats, OIDC/TOTP gates or automatic TLS certificates |
 | [Hardened](./hardened.md) | `:full` with a gate | The full image, with an OIDC/TOTP gate in front of the Lightngx login itself | Exposing the UI to the internet behind a second wall |
 
 ## What the full image includes
@@ -24,6 +24,9 @@ misapplied variable can never break nginx.
 - **Auth-gate runtime** — lua-nginx-module with the whole `lua-resty-openidc`
   dependency tree on the lua path, so a `rewrite_by_lua_block` gate works with no
   extra wiring.
+- **ACME runtime** — `lua-resty-acme`, locking and file storage support
+  for [automatic TLS certificates](./full.md#automatic-tls-certificates).
+  You choose which hostnames nginx can request.
 
 The [Full setup](./full.md) wires up CrowdSec and shows the VTS and gate extras.
 The [Hardened setup](./hardened.md) uses that gate runtime to put an OIDC/TOTP
