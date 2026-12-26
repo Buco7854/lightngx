@@ -36,15 +36,20 @@ function patch(relativePath, original, replacement) {
 // tar 8 has a promise-based extraction API. Finish pacote's download and
 // integrity check before passing the archive to the new extractor.
 patch('pacote/lib/fetcher.js', /  #extract \(dest, tarball\) \{[\s\S]*?    return p\n  \}/, `  async #extract (dest, tarball) {
-    const { mkdtemp } = require('node:fs/promises')
+    const { createWriteStream, mkdtempSync } = require('node:fs')
     const { tmpdir } = require('node:os')
     const { join } = require('node:path')
-    const temp = await mkdtemp(join(tmpdir(), 'npm-tarball-'))
+    const { pipeline } = require('node:stream/promises')
+    const temp = mkdtempSync(join(tmpdir(), 'npm-tarball-'))
     try {
       const file = join(temp, 'package.tgz')
-      const result = await this.#toFile(file, tarball)
+      await pipeline(tarball, createWriteStream(file))
       await tar.extract({ ...this.#tarxOptions({ cwd: dest }), file })
-      return result
+      return {
+        resolved: this.resolved,
+        integrity: this.integrity && String(this.integrity),
+        from: this.from,
+      }
     } finally {
       await rm(temp, { recursive: true, force: true })
     }
