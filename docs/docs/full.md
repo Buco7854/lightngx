@@ -6,9 +6,9 @@ import crowdsecLocal from "!!raw-loader!@site/../example/full/crowdsec/conf/conf
 
 # Full setup
 
-The full image adds a CrowdSec WAF bouncer, traffic stats (VTS), and Lua
-libraries for access control and automatic TLS certificates to the
-[light setup](./light.md). [Choosing a setup](./setups.md)
+The full image is the [light setup](./light.md) plus three extras
+built into one image: an in-nginx CrowdSec WAF bouncer, traffic stats (VTS), and
+the lua runtime for nginx-side auth gates. [Choosing a setup](./setups.md)
 compares the three flavours. In a hurry, jump to the
 [one-shot script](#one-shot-setup).
 
@@ -104,22 +104,6 @@ The [hardened setup](./hardened.md) is a complete, ready-to-run example of
 exactly this: an OIDC gate with a TOTP fallback (and a standalone TOTP gate)
 put in front of the Lightngx UI itself.
 
-## Automatic TLS certificates
-
-The full image ships `lua-resty-acme`, `lua-resty-lock` and LuaFileSystem
-alongside the HTTP, OpenSSL and JSON libraries. The image build starts nginx
-to check that the ACME client and its file storage adapter load.
-
-Issuance is opt-in. Configure the ACME client in nginx, restrict it to names
-you control and mount a persistent private directory for account and
-certificate keys outside the web root. For HTTP-01, route
-`/.well-known/acme-challenge/` to the client on port 80. If CrowdSec already
-defines Lua startup hooks, merge the initialization code into those hooks.
-Use worker timers for network calls and keep the TLS hook local.
-
-An [example for Gatie](https://github.com/Buco7854/gatie/blob/main/docs/reverse-proxy.md#nginx-with-ngx_http_lua_module-lightngx-full)
-shows both on-demand issuance and ordering ahead for verified hostnames.
-
 ## One-shot setup
 
 Prefer to skip the steps? This copies the full stack into `./lightngx`,
@@ -136,6 +120,6 @@ cd lightngx
 docker compose up -d
 ```
 
-If you already use an external certificate manager such as Certbot, CertWarden
-or acme.sh, it can reload nginx through a scoped
+To automate certificates, point a cert manager (Certbot, CertWarden, acme.sh,
+…) at your certificate directory and have it reload nginx through a scoped
 [API key](./api-keys.md) with the `nginx:reload` scope.

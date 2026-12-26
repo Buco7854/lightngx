@@ -7,7 +7,7 @@
 #                       last stage, which is full.)
 #
 #   --target full   ->  light PLUS the CrowdSec lua bouncer, nginx-module-vts,
-#                       lua-resty-openidc and lua-resty-acme. CrowdSec turns on from
+#                       and lua-resty-openidc. CrowdSec turns on from
 #                       CROWDSEC_LAPI_KEY; the VTS module is loaded by default
 #                       (inert until you add a zone). On the light image the
 #                       CrowdSec env safely no-ops with a warning.
@@ -97,7 +97,7 @@ ARG CS_NGINX_BOUNCER_SHA256=17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c1
 RUN set -eux; \
     apt-get update; \
     apt-get upgrade -y --with-new-pkgs; \
-    apt-get install -y --no-install-recommends curl ca-certificates git luarocks; \
+    apt-get install -y --no-install-recommends curl ca-certificates luarocks; \
     \
     bouncer_tag="v${CS_NGINX_BOUNCER_VERSION}"; \
     curl -fsSL "https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/${bouncer_tag}/crowdsec-nginx-bouncer.tgz" \
@@ -122,9 +122,6 @@ RUN set -eux; \
     OIDC_VER="$(luarocks show --tree=/assets/luatree --mversion lua-resty-openidc)"; \
     dpkg --compare-versions "$OIDC_VER" ge 1.9.5-1 \
         || { echo "FATAL: lua-resty-openidc $OIDC_VER lacks security fixes (need 1.9.5-1+)" >&2; exit 1; }; \
-    # Share the HTTP and OpenSSL dependencies already installed for OIDC.
-    luarocks install lua-resty-lock --tree=/assets/luatree; \
-    luarocks install lua-resty-acme --tree=/assets/luatree; \
     # pure-lua => no lib/lua/5.1; pre-create so the final COPY is a no-op.
     mkdir -p /assets/luatree/lib/lua/5.1
 
@@ -305,7 +302,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 ENTRYPOINT ["/usr/local/bin/lightngx-entrypoint"]
 
 #############################################################
-# Target: full — light + CrowdSec bouncer, VTS, lua-resty-openidc, lua-resty-acme
+# Target: full — light + CrowdSec bouncer, VTS, lua-resty-openidc
 #############################################################
 FROM light AS full
 
@@ -315,13 +312,15 @@ RUN set -eux; \
     MODPATH="$(nginx -V 2>&1 | grep -oE -- '--modules-path=[^ ]+' | sed 's/.*=//')"; \
     [ "${MODPATH:-/usr/lib/nginx/modules}" = "/usr/lib/nginx/modules" ]
 
-# LuaFileSystem lets the ACME file adapter enumerate certificates for renewal.
+# Runtime dep: lua-cjson (the CrowdSec bouncer needs it).
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends lua-cjson lua-filesystem; \
+    apt-get install -y --no-install-recommends lua-cjson; \
     rm -rf /var/lib/apt/lists/*
 
-# Link Debian's Lua 5.1 modules from the multiarch directory into LuaJIT's cpath.
+# Compiled modules + LuaJIT runtime. Debian's lua-cjson lands on the
+# multiarch dir, off LuaJIT's default cpath — symlink it so
+# `require "cjson"` resolves with no extra config.
 COPY --from=builder /assets/modules /tmp/mods
 COPY --from=builder /assets/luajit  /tmp/luajit
 RUN set -eux; \
@@ -335,18 +334,16 @@ RUN set -eux; \
     mkdir -p /usr/local/share/luajit-2.1; \
     cp -a /tmp/luajit/share/. /usr/local/share/luajit-2.1/; \
     ldconfig; \
+    CJSON="$(find /usr/lib /usr/local/lib -name cjson.so -path '*lua/5.1/*' -print -quit)"; \
+    [ -n "$CJSON" ] || { echo "FATAL: lua-cjson cjson.so not found" >&2; exit 1; }; \
     install -d /usr/local/lib/lua/5.1; \
-    for lib in cjson lfs; do \
-        so="$(find /usr/lib -path "*/lua/5.1/$lib.so" -print -quit)"; \
-        test -n "$so"; \
-        ln -sf "$so" "/usr/local/lib/lua/5.1/$lib.so"; \
-    done; \
+    ln -sf "$CJSON" /usr/local/lib/lua/5.1/cjson.so; \
     rm -rf /tmp/mods /tmp/luajit
 
 # Vendored pure-lua deps onto LuaJIT's default search path (the CrowdSec
 # snippet's lua_package_path ends with `;;`): resty.core/-lrucache
 # (mandatory for the module), resty.http/-string (bouncer), and the
-# OIDC and ACME dependencies.
+# lua-resty-openidc dep tree.
 COPY --from=builder /assets/luaresty/              /usr/local/share/lua/5.1/
 COPY --from=assets  /assets/luatree/share/lua/5.1/ /usr/local/share/lua/5.1/
 COPY --from=assets  /assets/luatree/lib/lua/5.1/   /usr/local/lib/lua/5.1/
@@ -400,10 +397,7 @@ RUN set -eux; \
       echo "      lua_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"; \
       echo "      init_by_lua_block {"; \
       echo "          require 'crowdsec'; require 'resty.string'; require 'resty.openidc'"; \
-      echo "          require 'ngx.ssl'; require 'resty.lock'; require 'cjson.safe'"; \
-      echo "          require 'resty.acme.storage.file'; assert(require('lfs').dir)"; \
-      echo "          local acme = require 'resty.acme.autossl'"; \
-      echo "          assert(acme.get_certkey and acme.update_cert and acme.ssl_certificate)"; \
+      echo "          require 'cjson.safe'"; \
       echo "      } }"; \
     } > /tmp/probe.conf; \
     nginx -t -c /tmp/probe.conf; \
