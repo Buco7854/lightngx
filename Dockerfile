@@ -60,7 +60,9 @@ FROM node:22.24.0-trixie-slim AS web
 RUN apt-get update \
     && apt-get upgrade -y --with-new-pkgs \
     && rm -rf /var/lib/apt/lists/*
-RUN npm install --global npm@11.21.3
+COPY scripts/install-build-npm.cjs /tmp/install-build-npm.cjs
+RUN node /tmp/install-build-npm.cjs /opt/build-npm
+ENV PATH="/opt/build-npm/node_modules/.bin:${PATH}"
 WORKDIR /src/web/app
 COPY web/app/package.json web/app/package-lock.json ./
 RUN npm ci
