@@ -131,10 +131,24 @@ RUN set -eux; \
 # patched NGINX and shared libraries.
 FROM ${NGINX_IMAGE} AS nginx-base
 
+# Restore the official image's signed package source for the upgrade.
+# Its mainline releases use odd minor versions and stable uses even ones.
 RUN set -eux; \
     grep -qiE '^ID(_LIKE)?=.*debian' /etc/os-release; \
+    NGINX_KEY=/etc/apt/keyrings/nginx-archive-keyring.gpg; \
+    NGINX_SOURCE=/etc/apt/sources.list.d/lightngx-nginx.list; \
+    if [ -r "$NGINX_KEY" ]; then \
+        . /etc/os-release; \
+        NGX_MINOR="$(nginx -v 2>&1 | sed -nE 's|^nginx version: nginx/[0-9]+\.([0-9]+)\..*|\1|p')"; \
+        test -n "$NGX_MINOR"; \
+        NGINX_REPO=https://nginx.org/packages; \
+        if [ "$((NGX_MINOR % 2))" -eq 1 ]; then NGINX_REPO="$NGINX_REPO/mainline"; fi; \
+        printf 'deb [signed-by=%s] %s/debian/ %s nginx\n' \
+            "$NGINX_KEY" "$NGINX_REPO" "$VERSION_CODENAME" > "$NGINX_SOURCE"; \
+    fi; \
     apt-get update; \
     apt-get upgrade -y --with-new-pkgs; \
+    rm -f "$NGINX_SOURCE"; \
     rm -rf /var/lib/apt/lists/*
 
 # The December 2026 NGINX security fixes require mainline 1.31.11+
@@ -147,6 +161,13 @@ RUN set -eux; \
         echo "FATAL: nginx $NGX_VER lacks security fixes (need 1.31.11+ or 1.30.9+)" >&2; \
         exit 1; \
     fi; \
+    NJS_PACKAGE="$(dpkg-query -W -f='${db:Status-Status} ${Version}' nginx-module-njs 2>/dev/null || true)"; \
+    case "$NJS_PACKAGE" in \
+        'installed '*) \
+            NJS_VER="${NJS_PACKAGE#*+}"; \
+            dpkg --compare-versions "$NJS_VER" ge 1.0.3 \
+                || { echo "FATAL: nginx-module-njs ${NJS_PACKAGE#installed } lacks memory-safety fixes (need njs 1.0.3+)" >&2; exit 1; } ;; \
+    esac; \
     nginx -v
 
 #############################################################
