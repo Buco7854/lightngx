@@ -34,11 +34,13 @@ RUN tar -xzf /tmp/re2.tgz -C /tmp && make -C /tmp/re2-2023-03-01 -j"$(nproc)" in
 ADD --checksum=sha256:170f2d3e126c17a1eb357bd72443d8d8dd1f1969d0aabbf791b0f92b3d932187 \
     https://github.com/crowdsecurity/crowdsec/archive/refs/tags/v1.8.3.tar.gz /tmp/crowdsec.tgz
 WORKDIR /src/crowdsec
+# Pin the Gin redirect fix that landed after v1.13.0 (CVE-2026-160081).
 RUN set -eux; \
     tar -xzf /tmp/crowdsec.tgz --strip-components=1; \
     go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 \
         go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 \
-        github.com/mattn/go-sqlite3@v1.14.55; \
+        github.com/mattn/go-sqlite3@v1.14.55 github.com/jackc/pgx/v5@v5.14.1 \
+        github.com/gin-gonic/gin@v1.13.1-0.20261227035017-4886642619eb; \
     go mod tidy; \
     make build DOCKER_BUILD=1 BUILD_STATIC=1 BUILD_VERSION=v1.8.3 BUILD_TAG=8a7a1774 \
         CGO_CFLAGS=-D_LARGEFILE64_SOURCE; \
