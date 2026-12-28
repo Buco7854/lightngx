@@ -37,7 +37,7 @@ WORKDIR /src/crowdsec
 # Pin the Gin redirect fix that landed after v1.13.0 (CVE-2026-160081).
 RUN set -eux; \
     tar -xzf /tmp/crowdsec.tgz --strip-components=1; \
-    go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 \
+    go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.3 \
         go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 \
         github.com/mattn/go-sqlite3@v1.14.55 github.com/jackc/pgx/v5@v5.14.1 \
         github.com/gin-gonic/gin@v1.13.1-0.20261227035017-4886642619eb; \
