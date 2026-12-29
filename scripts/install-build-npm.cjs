@@ -8,7 +8,7 @@ const replacements = {
   glob: '14.0.6',
   minimatch: '11.0.27',
   'postcss-selector-parser': '7.2.1',
-  tar: '8.2.1',
+  tar: '8.2.3',
 }
 
 mkdirSync(prefix, { recursive: true })
