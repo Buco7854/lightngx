@@ -2,7 +2,7 @@
   "name": "lightngx-docs",
   "version": "0.0.0",
   "private": true,
-  "workspaces": ["domutils-compat"],
+  "workspaces": ["domutils-compat", "html-minifier-compat"],
   "scripts": {
     "start": "docusaurus start",
     "build": "docusaurus build",
@@ -46,6 +46,8 @@
     "cheerio": { "domutils": "4.1.2" },
     "cheerio-select": { "domutils": "4.1.2" },
     "css-select": { "domutils": "4.1.2" },
-    "htmlparser2": { "domutils": "4.1.2" }
+    "htmlparser2": { "domutils": "4.1.2" },
+    "@docusaurus/bundler": { "html-minifier-terser": "8.0.1" },
+    "html-webpack-plugin": { "html-minifier-terser": "8.0.1" }
   }
 }

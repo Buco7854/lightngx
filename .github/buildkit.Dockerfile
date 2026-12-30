@@ -10,6 +10,10 @@ WORKDIR /src/buildkit
 RUN tar -xzf /tmp/buildkit.tgz --strip-components=1 \
     && go get github.com/containerd/containerd/v2@v2.4.4 github.com/moby/go-archive@v0.3.0 \
         golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.61.0 \
+        go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 \
+        go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 \
+        go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 \
+        go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 \
     && CGO_ENABLED=0 go build -trimpath -tags 'osusergo netgo static_build seccomp grpcnotrace' \
         -ldflags '-X github.com/moby/buildkit/version.Version=v0.35.2 -X github.com/moby/buildkit/version.Revision=44bd8481ac316b532d5514834d7796cfcd1f4ec6' \
         -o /out/ ./cmd/buildkitd ./cmd/buildctl

@@ -5,7 +5,7 @@ const { join, resolve } = require('node:path')
 const prefix = resolve(process.argv[2])
 const modules = join(prefix, 'node_modules', 'npm', 'node_modules')
 const replacements = {
-  glob: '14.0.6',
+  glob: '15.0.5',
   minimatch: '11.0.27',
   'postcss-selector-parser': '7.2.1',
   tar: '8.2.3',
